@@ -60,6 +60,9 @@ html, body {
 html.js { position: fixed; inset: 0; width: 100%; overflow: clip; }
 /* A finger only moves the panels up and down: no sideways drag of the page on a phone (pinch-zoom stays) */
 html, body { touch-action: pan-y pinch-zoom; overscroll-behavior: none; max-width: 100%; }
+/* With script the page itself never pans: tell Safari so (pinch-zoom only), or its own scrolling engages at the start of every swipe and
+   the first touch moves arrive late - the swipe starts with a hitch */
+.js, .js body { touch-action: pinch-zoom; }
 html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
 /* The page's light: --spot-pool is the glow behind the logo. The control screen (/control/)
    replaces it, and adds the beam (body::after), through the CSS in home-config.json - printed after this block. */
@@ -550,6 +553,12 @@ let gestureFromY = 0; // where the swipe, drag or wheel turn began (for snapping
 let wheelTimer = 0;
 let settling = false; // a snap is under way
 let wheelLastDy = 0, wheelLastT = 0;
+// How far (pixels) a finger or mouse must travel before the panels follow it: 0 = at once. A few pixels make a small "bump" to swipe over.
+// (Safari adds its own few pixels unless the page says it never pans: see touch-action under .js in the CSS.)
+const DRAG_START = 0;
+// Draw at most once per screen frame: touch events can come faster than the screen (120 Hz iPhones)
+let renderQueued = 0;
+function requestRender() { if (!renderQueued) renderQueued = requestAnimationFrame(() => { renderQueued = 0; renderScene(); }); }
 let wheelSwallow = false; // the snap took over a trackpad's momentum: ignore the rest of it, even after the snap has landed
 
 // The glide after a swipe or a wheel turn: it slows down exponentially. GLIDE_TIME sets how far and how long it carries.
@@ -650,7 +659,7 @@ const PRESETS = {
                     opacity = Math.min(opacity, Math.max(0, 1 + (viewportHeight - panelBottom) / fadeZone));
                 }
             }
-            gsap.set(el, { y, opacity });
+            gsap.set(el, { y, opacity, force3D: true }); // translate3d: each panel is its own GPU layer from the start, no repaint on the first move
         },
         // The spotlight: dist is 0 when a panel is centered, 1 halfway between two. Plateau-fade: full near the center, then fading to 0
         spotlight(el, { dist }) {
@@ -706,6 +715,7 @@ Observer.create({
     target: window,
     type: 'touch,pointer',
     debounce: false,
+    dragMinimum: DRAG_START,
     onPress: self => {
         halt();
         gestureFromY = pos.y;
@@ -723,7 +733,7 @@ Observer.create({
         velocity = dy / (now - lastTime || 16) * 16.66;
         lastTime = now;
         pos.y += dy;
-        renderScene();
+        requestRender();
     },
     onRelease: () => {
         if (!dragging) return;
