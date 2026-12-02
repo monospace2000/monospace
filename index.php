@@ -841,22 +841,37 @@ function screenAngle() {
     if (type) return { 'portrait-primary': 0, 'portrait-secondary': 180, 'landscape-primary': 90, 'landscape-secondary': 270 }[type] ?? 0;
     return window.innerWidth > window.innerHeight ? 90 : 0;
 }
+// Safari on iPhone / iPad names the turning speeds differently from the standard (and from Android): there alpha is the turn about the
+// device's left-right line and beta about its up-down line; in the standard those are beta and gamma. (Safari is the one that asks permission.)
+const SAFARI_RATES = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
+const tiltDebug = new URLSearchParams(location.search).has('tiltdebug') ? document.body.appendChild(Object.assign(document.createElement('pre'), {
+    style: 'position:fixed;left:8px;bottom:28px;z-index:200;margin:0;padding:6px 8px;font:11px/1.35 ui-monospace,monospace;color:#9f9;background:rgba(0,0,0,.7);border-radius:6px;pointer-events:none'
+})) : null;
 function onTurn(e) {
     const r = e.rotationRate;
-    if (!r || r.beta == null || r.gamma == null) return;
+    if (!r) return;
+    const aboutX = SAFARI_RATES ? r.alpha : r.beta;  // degrees/s about the device's left-right line (+ = top edge toward you)
+    const aboutY = SAFARI_RATES ? r.beta : r.gamma;  // degrees/s about its up-down line (+ = right edge toward you)
+    if (aboutX == null || aboutY == null) return;
     tiltSeen = true;
     const now = performance.now();
     const dt = tiltLast ? Math.min(0.1, (now - tiltLast) / 1000) : 0;
     tiltLast = now;
     if (!motion || !dt) return;
     const a = screenAngle() * Math.PI / 180, sin = Math.sin(a), cos = Math.cos(a);
-    const yawRate = r.beta * sin + r.gamma * cos;   // degrees/s about the screen's up-down line (+ = right edge toward you)
-    const pitchRate = r.beta * cos - r.gamma * sin; // degrees/s about its left-right line (+ = top edge toward you)
+    const yawRate = aboutX * sin + aboutY * cos;   // degrees/s about the screen's up-down line (+ = right edge toward you)
+    const pitchRate = aboutX * cos - aboutY * sin; // degrees/s about its left-right line (+ = top edge toward you)
     const keep = Math.exp(-dt / TILT_RECENTER);
     turned.yaw = (turned.yaw + yawRate * dt) * keep;
     turned.pitch = (turned.pitch + pitchRate * dt) * keep;
     tiltTo.x(gsap.utils.clamp(-1, 1, turned.yaw / TILT_RANGE));
     tiltTo.y(gsap.utils.clamp(-1, 1, turned.pitch / TILT_RANGE));
+    if (tiltDebug) {
+        const f = v => (v == null ? '-' : (v >= 0 ? ' ' : '') + v.toFixed(1)).padStart(7);
+        tiltDebug.textContent = `raw  alpha${f(r.alpha)}  beta${f(r.beta)}  gamma${f(r.gamma)}\n` +
+            `used about-x${f(aboutX)}  about-y${f(aboutY)}  (${SAFARI_RATES ? 'Safari' : 'standard'} names)\n` +
+            `screen ${screenAngle()}deg  turned: side${f(turned.yaw)}  front-back${f(turned.pitch)}`;
+    }
 }
 const tiltBtn = document.getElementById('tilt-btn');
 function setTilt(on) {
