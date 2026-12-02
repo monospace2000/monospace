@@ -1,2 +1,5 @@
 User-agent: *
 Crawl-delay: 10
+
+Sitemap: https://monospace.com/sitemap.xml
+Sitemap: https://monospace.com/hens/wp-sitemap.xml
