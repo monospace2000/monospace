@@ -705,7 +705,7 @@ const PRESETS = {
 // snap: the panels settle on a panel after every swipe, wheel turn or drag (a flick can carry one or two panels on)
 PRESETS.snap = { ...PRESETS.flat, snap: true };
 const scene = {
-    preset: PRESETS.flat,
+    preset: PRESETS.snap, // the default since 2026-12-02 (owner); ?preset=flat = the old free glide
     use(name) { if (PRESETS[name]) { this.preset = PRESETS[name]; this.render(); } },
     render() {
         const p = -pos.y / vh;
@@ -735,7 +735,7 @@ const scene = {
         }
     }
 };
-// ?preset=snap tries a preset; without it the page is "flat", as it always was
+// ?preset=flat (or another name) tries a preset; without it the page snaps
 const wanted = new URLSearchParams(location.search).get('preset');
 if (PRESETS[wanted]) scene.preset = PRESETS[wanted];
 const logoLayer = document.getElementById('logo-layer');
