@@ -646,19 +646,19 @@ const PRESETS = {
 };
 // snap: the panels settle on a panel after every swipe, wheel turn or drag (a flick can carry one or two panels on)
 PRESETS.snap = { ...PRESETS.flat, snap: true };
-// snap-spot: snap + the spotlight objects cross over as you scroll: the one leaving rises and shrinks away, the next one comes up from below
-// (two layers, scrubbed by the scroll: lo is the panel above the middle, hi the one below it, t how far between them, 0 -> 1)
+// snap-spot: snap + the spotlight object changes in place as the panels move. The beam and the oval (the floor) never move and the objects
+// never move on it: only the panels travel, and the object standing in the light is swapped as the next panel arrives (a crossfade on the spot).
+// Two layers, scrubbed by the scroll: lo is the panel above the middle, hi the one below it, t how far between them, 0 -> 1.
 PRESETS['snap-spot'] = {
     ...PRESETS.snap,
     crossfade: true,
-    spotlight(a, { lo, t, layerB: b, imageOf, motion }) {
+    spotlight(a, { lo, t, layerB: b, imageOf }) {
         const ramp = gsap.utils.clamp(0, 1, (t - 0.1) / 0.8);
         const s = ramp * ramp * (3 - 2 * ramp); // smoothstep
-        const rise = motion ? 48 : 0, shrink = motion ? 0.14 : 0; // reduced motion: only the fade
         showImage(a, imageOf(lo));
         showImage(b, imageOf(lo + 1));
-        gsap.set(a, { opacity: 1 - s, y: -rise * s, scale: 1 - shrink * s, transformOrigin: '50% 100%' });
-        gsap.set(b, { opacity: s, y: rise * (1 - s), scale: 1 - shrink * (1 - s), transformOrigin: '50% 100%' });
+        gsap.set(a, { opacity: 1 - s });
+        gsap.set(b, { opacity: s });
     }
 };
 // An object layer shows one image; only touch the style when it changes
