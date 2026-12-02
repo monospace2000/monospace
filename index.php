@@ -403,7 +403,6 @@ echo '<style id="ms-panels">' . str_replace('<', '', (string) ($homeConfig['pane
     <div class="spotlight-oval" id="spotlight-oval"></div>
     <div class="item" id="spotlight-base"></div>
     <div class="item" id="spotlight-item"></div>
-    <div class="item" id="spotlight-item-b"></div>
 </div>
 
 <main role="main" aria-label="Portfolio sections">
@@ -549,6 +548,9 @@ let velocity = 0; // of the finger or mouse, in pixels per 1/60 s
 let dragDistance = 0;
 let gestureFromY = 0; // where the swipe, drag or wheel turn began (for snapping)
 let wheelTimer = 0;
+let settling = false; // a snap is under way
+let wheelLastDy = 0, wheelLastT = 0;
+let wheelSwallow = false; // the snap took over a trackpad's momentum: ignore the rest of it, even after the snap has landed
 
 // The glide after a swipe or a wheel turn: it slows down exponentially. GLIDE_TIME sets how far and how long it carries.
 const GLIDE_TIME = 0.208;  // seconds; larger = more slippery
@@ -562,25 +564,39 @@ gsap.matchMedia().add('(prefers-reduced-motion: no-preference)', () => {
     return () => { motion = false; halt(); };
 });
 
-function halt() { gsap.killTweensOf(pos); }
+function halt() { gsap.killTweensOf(pos); settling = false; }
 
-// Snapping (presets with snap: true): after a swipe, drag or wheel turn the panels settle on a panel.
-// v = the finger's speed at release (0 for the wheel), fromY = where the gesture began. A flick carries on as far as the glide would have;
-// a slow nudge past a tenth of a panel still moves on to the next one.
+// Snapping (presets with snap: true): after a swipe, drag or wheel turn the panels settle on a panel, in ONE movement that starts at exactly
+// the speed the finger (or the trackpad's own momentum) left off. Fast: it only slows down from there. Slow, with a way still to go: a gentle
+// ease into place (like an iPhone's paging), never a stop and then a sprint.
+// v = the speed at release in pixels per 1/60 s (0 = still), fromY = where the gesture began.
+const THROW = 0.3; // seconds: a flick carries on about speed x THROW before it is rounded to a panel
 function settle(v, fromY) {
     halt();
+    const speed = v * 60; // pixels per second
+    const here = -pos.y / vh;
     const k0 = Math.round(-fromY / vh);
-    let k = Math.round(-(pos.y + v * 60 * GLIDE_TIME) / vh);
+    let k = Math.round(-(pos.y + speed * THROW) / vh);
     const moved = pos.y - fromY;
-    if (k === k0 && Math.abs(moved) > 0.1 * vh) k = k0 + (moved < 0 ? 1 : -1);
-    k = gsap.utils.clamp(k0 - 2, k0 + 2, k); // a flick carries at most two panels on
-    const y = -k * vh;
-    gsap.to(pos, {
-        y,
-        duration: motion ? gsap.utils.clamp(0.4, 0.9, 0.4 + 0.25 * Math.abs(y - pos.y) / vh) : 0,
-        ease: 'power3.out',
-        onUpdate: renderScene
-    });
+    if (k === k0 && Math.abs(moved) > 0.1 * vh) k = k0 + (moved < 0 ? 1 : -1); // a slow nudge past a tenth of a panel still moves on
+    k = gsap.utils.clamp(Math.floor(here) - 1, Math.ceil(here) + 1, k); // a flick carries at most one panel past the next
+    const y = -k * vh, d = y - pos.y;
+    if (!motion || Math.abs(d) < 0.5) { pos.y = y; renderScene(); return; } // reduced motion: straight there
+    let duration, ease;
+    if (d * speed > 0 && 3 * Math.abs(d / speed) <= 1.5) {
+        // Fast enough to coast there: the curve 1 - (1 - t)^n starts at speed n * d / duration and only slows down
+        duration = Math.max(0.3, 3 * Math.abs(d / speed));
+        const n = Math.abs(speed) * duration / Math.abs(d); // 3, or more for a short hop at speed
+        ease = t => 1 - Math.pow(1 - t, n);
+    } else {
+        // Slow, still, or drifting the other way: a curve that starts at the release speed m and arrives at rest
+        // (cubic Hermite; at m = 3 it is the curve above, so the two meet without a seam)
+        duration = 0.45 + 0.6 * Math.abs(d) / vh;
+        const m = gsap.utils.clamp(-2, 3, speed * duration / d);
+        ease = t => (t * t * t - 2 * t * t + t) * m + (3 * t * t - 2 * t * t * t);
+    }
+    settling = true;
+    gsap.to(pos, { y, duration, ease, onUpdate: renderScene, onComplete: () => { settling = false; } });
 }
 function glide(v) {
     halt();
@@ -646,28 +662,6 @@ const PRESETS = {
 };
 // snap: the panels settle on a panel after every swipe, wheel turn or drag (a flick can carry one or two panels on)
 PRESETS.snap = { ...PRESETS.flat, snap: true };
-// snap-spot: snap + the spotlight object changes in place as the panels move. The beam and the oval (the floor) never move and the objects
-// never move on it: only the panels travel, and the object standing in the light is swapped as the next panel arrives (a crossfade on the spot).
-// Two layers, scrubbed by the scroll: lo is the panel above the middle, hi the one below it, t how far between them, 0 -> 1.
-PRESETS['snap-spot'] = {
-    ...PRESETS.snap,
-    crossfade: true,
-    spotlight(a, { lo, t, layerB: b, imageOf }) {
-        const ramp = gsap.utils.clamp(0, 1, (t - 0.1) / 0.8);
-        const s = ramp * ramp * (3 - 2 * ramp); // smoothstep
-        showImage(a, imageOf(lo));
-        showImage(b, imageOf(lo + 1));
-        gsap.set(a, { opacity: 1 - s });
-        gsap.set(b, { opacity: s });
-    }
-};
-// An object layer shows one image; only touch the style when it changes
-function showImage(el, src) {
-    if (el._src === src) return;
-    el._src = src;
-    el.style.backgroundImage = src ? `url(${src})` : 'none';
-}
-
 const scene = {
     preset: PRESETS.flat,
     use(name) { if (PRESETS[name]) { this.preset = PRESETS[name]; this.render(); } },
@@ -676,7 +670,6 @@ const scene = {
         const nearest = Math.round(p);
         const ctx = {
             p, count, vh,
-            lo: Math.floor(p), t: p - Math.floor(p), layerB: spotlightB, imageOf,
             dist: Math.min(Math.abs(p - nearest) * 2, 1), // 0 -> 1 (1 = halfway between two panels)
             viewportHeight: window.innerHeight,
             isMobile: window.innerWidth <= 500,
@@ -694,14 +687,12 @@ const scene = {
         // Switch the spotlight image at the nearest panel's center
         const sectionId = sections[getCurrentSectionIndex()].querySelector('.panel-wrap').dataset.spotlight;
         if (!sectionsObject[sectionId].isActive) {
-            if (!this.preset.crossfade) setSpotlightImage(sectionsObject[sectionId].spotlightImage);
+            setSpotlightImage(sectionsObject[sectionId].spotlightImage);
             setActiveSection(sectionId);
         }
     }
 };
-const spotlightB = document.getElementById('spotlight-item-b');
-const imageOf = i => sectionsObject[panelData[gsap.utils.wrap(0, count, i)].id].spotlightImage; // the spotlight image of panel i (it goes round)
-// ?preset=snap or ?preset=snap-spot tries a preset; without it the page is "flat", as it always was
+// ?preset=snap tries a preset; without it the page is "flat", as it always was
 const wanted = new URLSearchParams(location.search).get('preset');
 if (PRESETS[wanted]) scene.preset = PRESETS[wanted];
 const logoLayer = document.getElementById('logo-layer');
@@ -750,16 +741,30 @@ Observer.create({
     debounce: false,
     preventDefault: true,
     onChangeY: self => {
-        halt();
+        const dy = self.deltaY, now = performance.now(), dt = now - wheelLastT;
+        // A trackpad keeps sending turns after the fingers lift (the system's own momentum): same direction, each one no bigger than the last
+        const tail = dt < 100 && dy * wheelLastDy > 0 && Math.abs(dy) <= Math.abs(wheelLastDy) + 1;
+        wheelLastDy = dy;
+        wheelLastT = now;
         if (scene.preset.snap) {
-            // a wheel or trackpad turn: follow it, and settle once it has been still for a moment (a trackpad's own momentum counts as turning)
+            if (!tail) wheelSwallow = false;
+            if (tail && (settling || wheelSwallow)) return; // the snap has taken that momentum over
+            halt();
             if (!wheelTimer) gestureFromY = pos.y;
-            pos.y -= self.deltaY;
-            renderScene();
             clearTimeout(wheelTimer);
-            wheelTimer = setTimeout(() => { wheelTimer = 0; settle(0, gestureFromY); }, 130);
+            pos.y -= dy;
+            renderScene();
+            if (tail && Math.abs(dy) < 16) {
+                // the momentum is fading: hand it to the snap at its own speed (pixels per 1/60 s)
+                wheelTimer = 0;
+                wheelSwallow = true;
+                settle(-dy * 16.67 / gsap.utils.clamp(8, 50, dt), gestureFromY);
+                return;
+            }
+            wheelTimer = setTimeout(() => { wheelTimer = 0; settle(0, gestureFromY); }, 130); // a mouse wheel's click, or a turn that stopped dead
             return;
         }
+        halt();
         pos.y -= self.deltaY;
         renderScene();
         glide(-self.deltaY);
