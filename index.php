@@ -364,6 +364,10 @@ html:not(.js) #copyright { position: static; padding: 24px 0 32px; }
     color: white;
     text-decoration: none;
 }
+/* The tilt button sits left of the contact button and takes its look (the control screen styles #contact-link a); dimmed while off */
+#contact-link #tilt-btn { margin-right: 8px; transition: opacity .15s ease; }
+#contact-link #tilt-btn[aria-pressed="false"] { opacity: .55; }
+#contact-link #tilt-btn[hidden] { display: none; }
 
 @media (max-width: 600px) {
 .static-link a{
@@ -396,11 +400,12 @@ echo '<style id="ms-panels">' . str_replace('<', '', (string) ($homeConfig['pane
 
 <a href="#<?= $e($homePanels[0]["id"]) ?>" class="skip-link">Skip to main content</a>
 
-<?php if (!empty($homeSite['contact_show'])): ?>
 <div class="static-link" id="contact-link">
+    <a href="#" id="tilt-btn" role="button" aria-pressed="false" title="Tilt your phone: the panels float over the stage" hidden>tilt</a>
+<?php if (!empty($homeSite['contact_show'])): ?>
     <a href="<?= $e($safeUrl($homeSite['contact_url'])) ?>"><?= $e($homeSite['contact_text']) ?></a>
-</div>
 <?php endif; ?>
+</div>
 
 <div class="spotlight" aria-hidden="true">
     <div class="spotlight-oval" id="spotlight-oval"></div>
@@ -570,7 +575,7 @@ const glideEase = p => (1 - Math.exp(-p * GLIDE_LENGTH / GLIDE_TIME)) / (1 - Mat
 let motion = false;
 gsap.matchMedia().add('(prefers-reduced-motion: no-preference)', () => {
     motion = true;
-    return () => { motion = false; halt(); gsap.killTweensOf(tilt); tilt.x = tilt.y = 0; requestRender(); };
+    return () => { motion = false; halt(); if (typeof tilt !== 'undefined') { gsap.killTweensOf(tilt); tilt.x = tilt.y = 0; requestRender(); } };
 });
 
 function halt() { gsap.killTweensOf(pos); settling = false; }
@@ -682,7 +687,7 @@ const scene = {
             dist: Math.min(Math.abs(p - nearest) * 2, 1), // 0 -> 1 (1 = halfway between two panels)
             viewportHeight: window.innerHeight,
             isMobile: window.innerWidth <= 500,
-            tx: -tilt.x * PARALLAX, ty: -tilt.y * PARALLAX, // the tilt's drift for things that float above the stage (pixels)
+            tx: tilt.x * PARALLAX, ty: tilt.y * PARALLAX, // the tilt's drift for things that float above the stage (pixels)
             motion
         };
         const wrap = gsap.utils.wrap(-vh, count * vh - vh); // the panels go round endlessly
@@ -811,51 +816,72 @@ if (window.parent !== window) window.parent.postMessage({ type: 'ms-ready' }, lo
 <?php endif; ?>
 
 /* --------------------------------------------------------- TILT (gyroscope parallax) --------------------------------------------------------- */
-/* Like the old iOS wallpaper: tilt the phone and the glass panels drift a few pixels over the stage, so they seem to float above it.
-   The stage stays put (the beam, the logo, the oval and the object never move). Whatever angle the phone is held at slowly becomes the
-   middle again. Off with reduced motion (iOS switches its own parallax off then too). An iPhone asks the visitor once, after a tap.
-   For now only with ?tilt=1 (the iPhone permission question would appear for every visitor). */
-const PARALLAX = 10;        // pixels of drift at full tilt
-const TILT_RANGE = 15;      // degrees of tilt for the full drift
-const TILT_RECENTER = 0.005; // how quickly the held angle becomes the middle (per sensor reading, about 60 a second)
+/* Like the old iOS wallpaper: turn the phone and the glass panels drift a few pixels over the stage, so they seem to float above it.
+   The stage stays put (the beam, the logo, the oval and the object never move). Read from the gyroscope's turning speed, in the screen's own
+   left-right and up-down (portrait or landscape), so it has no blind spots when the device is held upright. Whatever angle the device is held
+   at drifts back to the middle. Optics: turn the right edge toward you and a layer in front drifts right; the top edge toward you, it drifts down.
+   On with the "tilt" button (touch screens only; an iPhone asks permission then). Off with reduced motion, as iOS does with its own. */
+const PARALLAX = 10;      // pixels of drift at full tilt
+const TILT_RANGE = 15;    // degrees of turn for the full drift
+const TILT_RECENTER = 3;  // seconds: how quickly a held angle becomes the middle again
+const TILT_SMOOTH = 0.1;  // seconds of smoothing (more = softer, but lags)
 const tilt = { x: 0, y: 0 };
 const tiltTo = {
-    x: gsap.quickTo(tilt, 'x', { duration: 0.5, ease: 'power2.out', onUpdate: requestRender }),
-    y: gsap.quickTo(tilt, 'y', { duration: 0.5, ease: 'power2.out', onUpdate: requestRender })
+    x: gsap.quickTo(tilt, 'x', { duration: TILT_SMOOTH, ease: 'power1.out', onUpdate: requestRender }),
+    y: gsap.quickTo(tilt, 'y', { duration: TILT_SMOOTH, ease: 'power1.out', onUpdate: requestRender })
 };
-let tiltBase = null;
-function onTilt(e) {
-    if (!motion || e.beta == null || e.gamma == null) return;
-    // left-right and front-back as the screen is turned (portrait or landscape)
-    const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-    let lr = e.gamma, fb = e.beta;
-    if (angle === 90) { lr = e.beta; fb = -e.gamma; }
-    else if (angle === -90 || angle === 270) { lr = -e.beta; fb = e.gamma; }
-    else if (angle === 180) { lr = -e.gamma; fb = -e.beta; }
-    if (!tiltBase) tiltBase = { lr, fb };
-    tiltBase.lr += (lr - tiltBase.lr) * TILT_RECENTER;
-    tiltBase.fb += (fb - tiltBase.fb) * TILT_RECENTER;
-    tiltTo.x(gsap.utils.clamp(-1, 1, (lr - tiltBase.lr) / TILT_RANGE));
-    tiltTo.y(gsap.utils.clamp(-1, 1, (fb - tiltBase.fb) / TILT_RANGE));
+const turned = { yaw: 0, pitch: 0 };
+let tiltOn = false, tiltSeen = false, tiltLast = 0;
+// How the screen is turned: 0 portrait, 90 turned left (top edge on the left), 270 turned right, 180 upside down.
+// Safari's screen.orientation.angle does not follow that (it can say 90 in portrait), so: iOS's own window.orientation first,
+// then the orientation's name, then the window's shape.
+function screenAngle() {
+    if (typeof window.orientation === 'number') return (window.orientation + 360) % 360;
+    const type = screen.orientation && screen.orientation.type;
+    if (type) return { 'portrait-primary': 0, 'portrait-secondary': 180, 'landscape-primary': 90, 'landscape-secondary': 270 }[type] ?? 0;
+    return window.innerWidth > window.innerHeight ? 90 : 0;
 }
-function startTilt() { window.addEventListener('deviceorientation', onTilt); }
-if (new URLSearchParams(location.search).has('tilt') && 'DeviceOrientationEvent' in window && !PREVIEW) {
-    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-        // iPhone / iPad: Safari only asks from a tap - the first tap that does not open a panel or the contact link
-        let tapX = 0, tapY = 0;
-        document.addEventListener('touchstart', e => { tapX = e.touches[0].clientX; tapY = e.touches[0].clientY; }, { passive: true });
-        const ask = e => {
-            const t = e.changedTouches[0];
-            if (Math.abs(t.clientX - tapX) > 10 || Math.abs(t.clientY - tapY) > 10) return; // a swipe, not a tap
-            const wrap = e.target.closest('.panel-wrap');
-            if (e.target.closest('a') || (wrap && sectionsObject[wrap.id] && sectionsObject[wrap.id].url)) return;
-            document.removeEventListener('touchend', ask);
-            DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') startTilt(); }).catch(() => {});
-        };
-        document.addEventListener('touchend', ask);
-    } else {
-        startTilt(); // Android and others: no question needed
-    }
+function onTurn(e) {
+    const r = e.rotationRate;
+    if (!r || r.beta == null || r.gamma == null) return;
+    tiltSeen = true;
+    const now = performance.now();
+    const dt = tiltLast ? Math.min(0.1, (now - tiltLast) / 1000) : 0;
+    tiltLast = now;
+    if (!motion || !dt) return;
+    const a = screenAngle() * Math.PI / 180, sin = Math.sin(a), cos = Math.cos(a);
+    const yawRate = r.beta * sin + r.gamma * cos;   // degrees/s about the screen's up-down line (+ = right edge toward you)
+    const pitchRate = r.beta * cos - r.gamma * sin; // degrees/s about its left-right line (+ = top edge toward you)
+    const keep = Math.exp(-dt / TILT_RECENTER);
+    turned.yaw = (turned.yaw + yawRate * dt) * keep;
+    turned.pitch = (turned.pitch + pitchRate * dt) * keep;
+    tiltTo.x(gsap.utils.clamp(-1, 1, turned.yaw / TILT_RANGE));
+    tiltTo.y(gsap.utils.clamp(-1, 1, turned.pitch / TILT_RANGE));
+}
+const tiltBtn = document.getElementById('tilt-btn');
+function setTilt(on) {
+    tiltOn = on;
+    tiltBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    try { localStorage.setItem('ms-tilt', on ? '1' : '0'); } catch (err) {}
+    if (on) { tiltLast = 0; window.addEventListener('devicemotion', onTurn); return; }
+    window.removeEventListener('devicemotion', onTurn);
+    turned.yaw = turned.pitch = 0;
+    tiltTo.x(0); tiltTo.y(0);
+}
+if (tiltBtn && motion && !PREVIEW && 'DeviceMotionEvent' in window && window.matchMedia('(any-pointer: coarse)').matches) {
+    tiltBtn.hidden = false;
+    tiltBtn.addEventListener('click', e => {
+        e.preventDefault();
+        if (tiltOn) { setTilt(false); return; }
+        setTilt(true); // answers the tap at once; undone if the visitor says no
+        if (typeof DeviceMotionEvent.requestPermission === 'function') { // iPhone / iPad: Safari asks, once
+            DeviceMotionEvent.requestPermission().then(r => { if (r !== 'granted') setTilt(false); }).catch(() => setTilt(false));
+        }
+    });
+    // On last time: try again; if no readings come (an iPhone wants a tap to ask again), show it as off
+    let was = null;
+    try { was = localStorage.getItem('ms-tilt'); } catch (err) {}
+    if (was === '1') { setTilt(true); setTimeout(() => { if (!tiltSeen) setTilt(false); }, 1500); }
 }
 
 /* Initial paint */
