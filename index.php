@@ -570,7 +570,7 @@ const glideEase = p => (1 - Math.exp(-p * GLIDE_LENGTH / GLIDE_TIME)) / (1 - Mat
 let motion = false;
 gsap.matchMedia().add('(prefers-reduced-motion: no-preference)', () => {
     motion = true;
-    return () => { motion = false; halt(); };
+    return () => { motion = false; halt(); gsap.killTweensOf(tilt); tilt.x = tilt.y = 0; requestRender(); };
 });
 
 function halt() { gsap.killTweensOf(pos); settling = false; }
@@ -647,7 +647,7 @@ function getCurrentSectionIndex() {
 const PRESETS = {
     flat: {
         // A panel: offset is its distance from the center in panels (0 = centered, -1 = one panel up), y the same in pixels
-        panel(el, { y, i, viewportHeight, isMobile }) {
+        panel(el, { y, i, viewportHeight, isMobile, tx, ty }) {
             let opacity = 1;
             // On mobile: fade panels at the viewport edges (the panel sits between about 70% and 90% of its section)
             if (isMobile) {
@@ -659,7 +659,7 @@ const PRESETS = {
                     opacity = Math.min(opacity, Math.max(0, 1 + (viewportHeight - panelBottom) / fadeZone));
                 }
             }
-            gsap.set(el, { y, opacity, force3D: true }); // translate3d: each panel is its own GPU layer from the start, no repaint on the first move
+            gsap.set(el, { x: tx, y: y + ty, opacity, force3D: true }); // translate3d: each panel is its own GPU layer from the start, no repaint on the first move
         },
         // The spotlight: dist is 0 when a panel is centered, 1 halfway between two. Plateau-fade: full near the center, then fading to 0
         spotlight(el, { dist }) {
@@ -682,6 +682,7 @@ const scene = {
             dist: Math.min(Math.abs(p - nearest) * 2, 1), // 0 -> 1 (1 = halfway between two panels)
             viewportHeight: window.innerHeight,
             isMobile: window.innerWidth <= 500,
+            tx: -tilt.x * PARALLAX, ty: -tilt.y * PARALLAX, // the tilt's drift for things that float above the stage (pixels)
             motion
         };
         const wrap = gsap.utils.wrap(-vh, count * vh - vh); // the panels go round endlessly
@@ -808,6 +809,54 @@ window.addEventListener('message', e => {
 });
 if (window.parent !== window) window.parent.postMessage({ type: 'ms-ready' }, location.origin);
 <?php endif; ?>
+
+/* --------------------------------------------------------- TILT (gyroscope parallax) --------------------------------------------------------- */
+/* Like the old iOS wallpaper: tilt the phone and the glass panels drift a few pixels over the stage, so they seem to float above it.
+   The stage stays put (the beam, the logo, the oval and the object never move). Whatever angle the phone is held at slowly becomes the
+   middle again. Off with reduced motion (iOS switches its own parallax off then too). An iPhone asks the visitor once, after a tap.
+   For now only with ?tilt=1 (the iPhone permission question would appear for every visitor). */
+const PARALLAX = 10;        // pixels of drift at full tilt
+const TILT_RANGE = 15;      // degrees of tilt for the full drift
+const TILT_RECENTER = 0.005; // how quickly the held angle becomes the middle (per sensor reading, about 60 a second)
+const tilt = { x: 0, y: 0 };
+const tiltTo = {
+    x: gsap.quickTo(tilt, 'x', { duration: 0.5, ease: 'power2.out', onUpdate: requestRender }),
+    y: gsap.quickTo(tilt, 'y', { duration: 0.5, ease: 'power2.out', onUpdate: requestRender })
+};
+let tiltBase = null;
+function onTilt(e) {
+    if (!motion || e.beta == null || e.gamma == null) return;
+    // left-right and front-back as the screen is turned (portrait or landscape)
+    const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    let lr = e.gamma, fb = e.beta;
+    if (angle === 90) { lr = e.beta; fb = -e.gamma; }
+    else if (angle === -90 || angle === 270) { lr = -e.beta; fb = e.gamma; }
+    else if (angle === 180) { lr = -e.gamma; fb = -e.beta; }
+    if (!tiltBase) tiltBase = { lr, fb };
+    tiltBase.lr += (lr - tiltBase.lr) * TILT_RECENTER;
+    tiltBase.fb += (fb - tiltBase.fb) * TILT_RECENTER;
+    tiltTo.x(gsap.utils.clamp(-1, 1, (lr - tiltBase.lr) / TILT_RANGE));
+    tiltTo.y(gsap.utils.clamp(-1, 1, (fb - tiltBase.fb) / TILT_RANGE));
+}
+function startTilt() { window.addEventListener('deviceorientation', onTilt); }
+if (new URLSearchParams(location.search).has('tilt') && 'DeviceOrientationEvent' in window && !PREVIEW) {
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        // iPhone / iPad: Safari only asks from a tap - the first tap that does not open a panel or the contact link
+        let tapX = 0, tapY = 0;
+        document.addEventListener('touchstart', e => { tapX = e.touches[0].clientX; tapY = e.touches[0].clientY; }, { passive: true });
+        const ask = e => {
+            const t = e.changedTouches[0];
+            if (Math.abs(t.clientX - tapX) > 10 || Math.abs(t.clientY - tapY) > 10) return; // a swipe, not a tap
+            const wrap = e.target.closest('.panel-wrap');
+            if (e.target.closest('a') || (wrap && sectionsObject[wrap.id] && sectionsObject[wrap.id].url)) return;
+            document.removeEventListener('touchend', ask);
+            DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted') startTilt(); }).catch(() => {});
+        };
+        document.addEventListener('touchend', ask);
+    } else {
+        startTilt(); // Android and others: no question needed
+    }
+}
 
 /* Initial paint */
 renderScene();
