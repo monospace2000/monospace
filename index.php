@@ -35,6 +35,7 @@ $safeUrl = fn($u) => preg_match('~^\s*(javascript|data|vbscript):~i', (string) $
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>document.documentElement.classList.add('js');</script>
 <?php require __DIR__ . '/monospace-seo/static.php'; monospace_seo_static_head( '/' ); ?>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -47,15 +48,16 @@ html, body {
     font-family: "Courier New", monospace;
     font-size: 1.2em;
     color: white;
-    height: 100vh;
-    height: 100dvh;
-    overflow: hidden;
+    min-height: 100vh;
+    min-height: 100dvh;
     overscroll-behavior: none;
     scrollbar-width: none;
     background-color: #000;
 }
-/* The page never scrolls (the panels are moved by script): lock it, so rotating a phone cannot bring up scrollbars */
-html { position: fixed; inset: 0; width: 100%; overflow: clip; }
+/* Without JavaScript the page is an ordinary scrolling page (panels stacked, titles are links). With it (html.js) the page never scrolls:
+   the panels are moved by script, so lock it, and rotating a phone cannot bring up scrollbars */
+.js body { height: 100vh; height: 100dvh; overflow: hidden; }
+html.js { position: fixed; inset: 0; width: 100%; overflow: clip; }
 /* A finger only moves the panels up and down: no sideways drag of the page on a phone (pinch-zoom stays) */
 html, body { touch-action: pan-y pinch-zoom; overscroll-behavior: none; max-width: 100%; }
 html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
@@ -92,15 +94,31 @@ body::before {
 }
 
 .section {
-    position: absolute;
-    width: 100%;
-    height: 100vh;
-    height: 100dvh;
     display: flex;
     justify-content: flex-start; /* moved left of center */
     align-items: center;
-    padding-left: 10vw; /* left offset */
+    padding: 3vh 0 3vh 10vw; /* left offset; without JavaScript the panels simply stack */
 }
+.js .section {
+    position: absolute;
+    top: 0; /* moved by script (transform) */
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    padding: 0 0 0 10vw;
+}
+/* A panel's title is a real link (works without JavaScript: right click, new tab, long press); looks like plain text with it */
+.panel-link { color: inherit; text-decoration: none; }
+html:not(.js) .panel-link { text-decoration: underline; text-underline-offset: 3px; }
+html:not(.js) .panel:has(.panel-link) { position: relative; } /* the whole panel is the tap target */
+html:not(.js) .panel-link::after { content: ''; position: absolute; inset: 0; border-radius: var(--panel-radius); }
+html:not(.js) .panel-link:focus-visible { outline: 3px solid rgba(255,255,255,0.8); outline-offset: 4px; }
+/* the logo and glow scroll away with the page (they are only fixed when script moves the panels) and the panels start below them */
+html:not(.js) body::before { position: absolute; inset: 0 0 auto 0; height: 80vh; }
+html:not(.js) main { padding-top: 26vh; }
+@media (max-width: 500px) { html:not(.js) main { padding-top: 34vh; } }
+html:not(.js) .spotlight { display: none; } /* its image is set by script */
+html:not(.js) #copyright { position: static; padding: 24px 0 32px; }
 
 /* The tagline: hidden until the control screen's CSS (#ms-tagline) places and shows it */
 #tagline { display: none; }
@@ -203,10 +221,9 @@ body::before {
     font-size: 12px;
     width: 100%;
     text-align: center;
-    position: fixed;
-    bottom: 20px;
     color: gray;
 }
+.js #copyright { position: fixed; bottom: 20px; }
 
 /* Keyboard focus styles */
 .panel-wrap:focus-visible {
@@ -256,6 +273,11 @@ body::before {
 }
 
 
+/* Reduced motion: the hover glow appears at once (the script handles the rest) */
+@media (prefers-reduced-motion: reduce) {
+    .panel-wrap { transition: none !important; }
+}
+
 /* Mobile responsive */
 @media (max-width: 500px) {
     :root {
@@ -269,8 +291,8 @@ body::before {
 @media (max-width: 500px) {
         /* Reset section padding and keep full viewport */
 
-    .section {
-    justify-content: center;
+    .section { justify-content: center; padding-left: 0; }
+    .js .section {
     align-items: flex-end;
     padding-left: 0; /* left offset */
     padding-bottom: 10vh; /* space for panels at bottom */
@@ -298,8 +320,8 @@ body::before {
     }
     #copyright {
         font-size: 10px;
-        bottom: 10px;
     }
+    .js #copyright { bottom: 10px; }
 }
 
 
@@ -307,11 +329,12 @@ body::before {
 @media (max-height: 500px) and (orientation: landscape) {
     body::before { background-position: 6% 8vh, 0 0; background-size: 42%, 100%; }
     .logo-layer { background-position: 6% 8vh; background-size: 42%; }
-    .section { box-sizing: border-box; align-items: flex-end; padding-left: 6vw; padding-bottom: 10vh; }
+    .js .section { box-sizing: border-box; align-items: flex-end; padding-left: 6vw; padding-bottom: 10vh; }
     .spotlight { right: 10%; bottom: 6vh; }
     .panel-clear { padding-bottom: 0 !important; }
     .clear-text { font-size: var(--panel-text-size); }
-    #copyright { font-size: 10px; bottom: 4px; }
+    #copyright { font-size: 10px; }
+    .js #copyright { bottom: 4px; }
     .static-link { top: 6px; right: 12px; }
 }
 
@@ -385,9 +408,10 @@ echo '<style id="ms-panels">' . str_replace('<', '', (string) ($homeConfig['pane
 <main role="main" aria-label="Portfolio sections">
 <?php foreach ($homePanels as $p):
     $label = $p['label'] ?? '' ?: ($p['title'] ?? '');
-    $text = nl2br($e($p['text'] ?? '')); ?>
+    $text = nl2br($e($p['text'] ?? ''));
+    $href = $safeUrl($p['url'] ?? ''); ?>
 <div class="section">
-    <div class="panel-wrap<?= !empty($p['clear']) ? ' is-clear' : '' ?>" id="<?= $e($p['id']) ?>" data-spotlight="<?= $e($p['id']) ?>" tabindex="0" role="article" aria-label="<?= $e($label) ?>">
+    <div class="panel-wrap<?= !empty($p['clear']) ? ' is-clear' : '' ?>" id="<?= $e($p['id']) ?>" data-spotlight="<?= $e($p['id']) ?>" role="article" aria-label="<?= $e($label) ?>">
 <?php if (!empty($p['clear'])): ?>
         <div class="panel panel-clear">
             <div class="arrow-up"></div>
@@ -397,7 +421,7 @@ echo '<style id="ms-panels">' . str_replace('<', '', (string) ($homeConfig['pane
 <?php else: ?>
         <div class="panel">
             <div class="panel-top"></div>
-            <div class="panel-header"><?= $e($p['title']) ?></div>
+            <div class="panel-header"><?php if ($href !== ''): ?><a class="panel-link" href="<?= $e($href) ?>"><?= $e($p['title']) ?></a><?php else: ?><?= $e($p['title']) ?><?php endif; ?></div>
             <div class="panel-content">
                 <?= $text ?>
             </div>
@@ -455,6 +479,20 @@ window.getActiveSection = getActiveSection;
 window.setActiveSection = setActiveSection;
 
 
+// With script the panels are the tab stops (Enter/Space opens them), so the title links inside leave the tab order. Without script it is the other way round.
+document.querySelectorAll('.panel-wrap').forEach(w => w.tabIndex = 0);
+document.querySelectorAll('.panel-link').forEach(a => {
+    a.tabIndex = -1;
+    a.addEventListener('click', e => {
+        if (PREVIEW || !(e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey)) {
+            if (PREVIEW) e.preventDefault();
+            e.stopPropagation(); // new tab or window (or the control screen's preview): the panel's own click must not also navigate
+            return;
+        }
+        e.preventDefault(); // the panel's click handler below navigates (and ignores a mouse drag)
+    });
+});
+
 // Make panels clickable and keyboard accessible
 Object.values(sectionsObject).forEach(section => {
     if (section.url) {
@@ -487,231 +525,201 @@ Object.values(sectionsObject).forEach(section => {
         });
     }
 });
-
-// Reset drag/velocity state when page is restored from bfcache (iOS back navigation)
-window.addEventListener('pageshow', e => {
-    if (e.persisted) {
-        dragging = false;
-        velocity = 0;
-        y = Math.round(y / vh) * vh;
-        positionSections();
-    }
-});
-
-
 </script>
 
+<?php foreach (['gsap.min.js', 'Observer.min.js'] as $js): ?>
+<script src="/assets/vendor/gsap/<?= $js ?>?v=<?= (int) @filemtime(__DIR__ . '/assets/vendor/gsap/' . $js) ?>"></script>
+<?php endforeach; ?>
 <script>
+/* All movement is GSAP: Observer reads swipes, drags and the wheel; tweens do the gliding. */
 /* --------------------------------------------------------- BASIC SETUP --------------------------------------------------------- */
+gsap.registerPlugin(Observer);
+
 const sections = Array.from(document.querySelectorAll('.section'));
 const count = sections.length;
 // How far apart the panels are: 3/4 of the screen's height - a short, wide screen (a phone on its side) gets more, so the next panel does not show
 const shortLandscape = () => window.matchMedia('(max-height: 500px) and (orientation: landscape)').matches;
 const step = () => window.innerHeight * (shortLandscape() ? 0.92 : 0.75);
 let vh = step();
-let y = -(<?= (int) $focusIndex ?>) * vh; // the control screen's preview opens at the panel being edited
+const pos = { y: -(<?= (int) $focusIndex ?>) * vh }; // the control screen's preview opens at the panel being edited
 let dragging = false;
-let lastY = 0;
 let lastTime = 0;
-let velocity = 0;
+let velocity = 0; // of the finger or mouse, in pixels per 1/60 s
 let dragDistance = 0;
-const friction = 0.92;
+
+// The glide after a swipe or a wheel turn: it slows down exponentially. GLIDE_TIME sets how far and how long it carries.
+const GLIDE_TIME = 0.208;  // seconds; larger = more slippery
+const GLIDE_LENGTH = 1.5;  // seconds until it is still
+const glideEase = p => (1 - Math.exp(-p * GLIDE_LENGTH / GLIDE_TIME)) / (1 - Math.exp(-GLIDE_LENGTH / GLIDE_TIME));
+
+// Reduced motion: the panels still follow the finger and the wheel, but nothing moves on its own
+let motion = false;
+gsap.matchMedia().add('(prefers-reduced-motion: no-preference)', () => {
+    motion = true;
+    return () => { motion = false; halt(); };
+});
+
+function halt() { gsap.killTweensOf(pos); }
+
+function glide(v) {
+    halt();
+    if (!motion || Math.abs(v) <= 0.01) return;
+    gsap.to(pos, { y: pos.y + v * 60 * GLIDE_TIME, duration: GLIDE_LENGTH, ease: glideEase, onUpdate: renderScene });
+}
 
 // Rotating the phone changes the step: keep the same place between the panels, drop any momentum, and re-measure once the browser has settled
 function refit() {
-    const place = -y / vh;
+    const place = -pos.y / vh;
+    halt();
     vh = step();
-    y = -place * vh;
-    velocity = 0;
+    pos.y = -place * vh;
     dragging = false;
-    positionSections();
+    renderScene();
     window.scrollTo(0, 0);
 }
 window.addEventListener("resize", refit);
 window.addEventListener("orientationchange", () => { refit(); setTimeout(refit, 250); });
 
-let lastOpacity = 1;
+// Reset when the page is restored from bfcache (iOS back navigation)
+window.addEventListener('pageshow', e => {
+    if (!e.persisted) return;
+    halt();
+    dragging = false;
+    pos.y = Math.round(pos.y / vh) * vh;
+    renderScene();
+});
 
 function getCurrentSectionIndex() {
-    let index = Math.round(-y / vh);
-    index = ((index % count) + count) % count;
-    return index;
+    return gsap.utils.wrap(0, count, Math.round(-pos.y / vh));
 }
 
-
-function updateSpotlight() {
-    // Compute which section we're closest to
-    let rawIndex = -y / vh;
-    let nearest = Math.round(rawIndex);
-
-    // Distance from the center of the nearest section, scaled 0 -> 1
-    let dist = Math.abs(rawIndex - nearest) * 2; // multiply by 2 to reach 1 at halfway
-    if (dist > 1) dist = 1;
-
-    // Simple plateau-fade opacity
-    let opacity;
-    if (dist < 0.25) {
-        opacity = 1; // full opacity near center
-    } else {
-        opacity = 1 - (dist - 0.25) / 0.75; // fade to 0 at dist=1
-    }
-
-    spotlight.style.opacity = opacity;
-
-    // Switch image at the nearest section center
-    let idx = ((nearest % count) + count) % count;
-    let sectionId = sections[idx].querySelector('.panel-wrap').dataset.spotlight;
-
-    if (!sectionsObject[sectionId].isActive) {
-        setSpotlightImage(sectionsObject[sectionId].spotlightImage);
-        setActiveSection(sectionId);
-    }
-}
-
-
-/* --------------------------------------------------------- POSITIONING --------------------------------------------------------- */
-function positionSections() {
-    const total = count * vh;
-    const isMobile = window.innerWidth <= 500;
-
-    sections.forEach((s, i) => {
-        let pos = i * vh + y;
-        while (pos < -vh) pos += total;
-        while (pos > total - vh) pos -= total;
-        s.style.top = pos + "px";
-
-        // On mobile: fade panels at viewport edges
-        if (isMobile) {
-            const viewportHeight = window.innerHeight;
-            const fadeZone = 100; // Fade distance in pixels
-
-            // The section's top position is 'pos'
-            // The section is 100vh tall, panel is at bottom (flex-end + padding-bottom: 10vh)
-            // So the actual visible panel region is roughly from pos+70vh to pos+90vh
-            // We want to fade based on where this panel region intersects viewport edges
-
-            const panelTop = pos + (0.7 * viewportHeight);    // Top of panel area
-            const panelBottom = pos + (0.9 * viewportHeight); // Bottom of panel area
-
+/* --------------------------------------------------------- THE SCENE --------------------------------------------------------- */
+/* pos.y is the one number that moves everything. Each frame it becomes p, a float panel index (3 = panel 3 is centered).
+   Four actors are placed from it: the panels, the spotlight (oval + object), the logo and the beam. A preset says how each one
+   moves (x, y, z, rotation, scale, opacity, blur ... anything GSAP can set); "flat" is the page as it always was.
+   Every preset must leave a plain, readable page for reduced motion (see `motion`) - and the page works without script at all. */
+const PRESETS = {
+    flat: {
+        // A panel: offset is its distance from the center in panels (0 = centered, -1 = one panel up), y the same in pixels
+        panel(el, { y, i, viewportHeight, isMobile }) {
             let opacity = 1;
-
-            // Fade when panel top goes above viewport top
-            if (panelTop < fadeZone) {
-                opacity = Math.min(opacity, Math.max(0, panelTop / fadeZone));
-            }
-
-            // Fade when panel bottom goes below viewport bottom
-            if (panelBottom > viewportHeight - fadeZone) {
-                const distFromBottom = viewportHeight - panelBottom;
-                opacity = Math.min(opacity, Math.max(0, 1 + (distFromBottom / fadeZone)));
-            }
-
-            s.style.opacity = opacity;
-        } else {
-            s.style.opacity = 1;
-        }
-    });
-    updateSpotlight();
-}
-
-/* --------------------------------------------------------- DRAGGING / TOUCH --------------------------------------------------------- */
-function startDrag(e) {
-    dragging = true;
-    velocity = 0;
-    dragDistance = 0;
-    lastY = e.touches ? e.touches[0].clientY : e.clientY;
-    lastTime = performance.now();
-}
-function moveDrag(e) {
-    if (!dragging) return;
-    if (e.touches && e.touches.length > 1) { dragging = false; return; } // pinch-zoom, not a scroll
-    const nowY = e.touches ? e.touches[0].clientY : e.clientY;
-    const dy = nowY - lastY;
-    dragDistance += Math.abs(dy);
-    y += dy;
-    const now = performance.now();
-    const dt = now - lastTime || 16;
-    velocity = dy / dt * 16.66;
-    lastY = nowY;
-    lastTime = now;
-    positionSections();
-}
-function endDrag() { dragging = false; }
-
-/* --------------------------------------------------------- WHEEL / TRACKPAD --------------------------------------------------------- */
-document.addEventListener("wheel", e => {
-    e.preventDefault();
-    const delta = -e.deltaY;
-    y += delta;
-    velocity = delta;
-    positionSections();
-}, { passive:false });
-
-/* --------------------------------------------------------- KEYBOARD NAVIGATION --------------------------------------------------------- */
-document.addEventListener("keydown", e => {
-    // Arrow keys for navigation
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault();
-
-        const direction = e.key === 'ArrowUp' ? 1 : -1;
-        const targetY = Math.round(y / vh) * vh + (direction * vh);
-
-        // Smooth scroll to target
-        const startY = y;
-        const distance = targetY - startY;
-        const duration = 400; // ms
-        const startTime = performance.now();
-
-        function smoothScroll(currentTime) {
-            const elapsed = currentTime - startTime;
-            const progress = Math.min(elapsed / duration, 1);
-
-            // Ease out cubic
-            const eased = 1 - Math.pow(1 - progress, 3);
-
-            y = startY + (distance * eased);
-            velocity = 0; // Stop momentum during keyboard nav
-            positionSections();
-
-            if (progress < 1) {
-                requestAnimationFrame(smoothScroll);
-            } else {
-                // Focus the current panel after navigation
-                const currentIndex = getCurrentSectionIndex();
-                const currentSection = sections[currentIndex];
-                const panelWrap = currentSection.querySelector('.panel-wrap');
-                if (panelWrap) {
-                    panelWrap.focus({ preventScroll: true });
+            // On mobile: fade panels at the viewport edges (the panel sits between about 70% and 90% of its section)
+            if (isMobile) {
+                const fadeZone = 100; // fade distance in pixels
+                const panelTop = y + 0.7 * viewportHeight;
+                const panelBottom = y + 0.9 * viewportHeight;
+                if (panelTop < fadeZone) opacity = Math.max(0, panelTop / fadeZone);
+                if (panelBottom > viewportHeight - fadeZone) {
+                    opacity = Math.min(opacity, Math.max(0, 1 + (viewportHeight - panelBottom) / fadeZone));
                 }
             }
-        }
+            gsap.set(el, { y, opacity });
+        },
+        // The spotlight: dist is 0 when a panel is centered, 1 halfway between two. Plateau-fade: full near the center, then fading to 0
+        spotlight(el, { dist }) {
+            gsap.set(el, { opacity: dist < 0.25 ? 1 : 1 - (dist - 0.25) / 0.75 });
+        },
+        logo() {},  // still: the logo is part of the page's light (body::before) or the #logo-layer the control screen turns on
+        beam() {}   // still: the beam is CSS from the control screen
+    }
+};
 
-        requestAnimationFrame(smoothScroll);
+const scene = {
+    preset: PRESETS.flat,
+    use(name) { if (PRESETS[name]) { this.preset = PRESETS[name]; this.render(); } },
+    render() {
+        const p = -pos.y / vh;
+        const nearest = Math.round(p);
+        const ctx = {
+            p, count, vh,
+            dist: Math.min(Math.abs(p - nearest) * 2, 1), // 0 -> 1 (1 = halfway between two panels)
+            viewportHeight: window.innerHeight,
+            isMobile: window.innerWidth <= 500,
+            motion
+        };
+        const wrap = gsap.utils.wrap(-vh, count * vh - vh); // the panels go round endlessly
+        sections.forEach((el, i) => {
+            const y = wrap(i * vh + pos.y);
+            this.preset.panel(el, { ...ctx, i, y, offset: y / vh });
+        });
+        this.preset.spotlight(spotlight, ctx);
+        this.preset.logo(logoLayer, ctx);
+        this.preset.beam(document.documentElement, ctx);
+
+        // Switch the spotlight image at the nearest panel's center
+        const sectionId = sections[getCurrentSectionIndex()].querySelector('.panel-wrap').dataset.spotlight;
+        if (!sectionsObject[sectionId].isActive) {
+            setSpotlightImage(sectionsObject[sectionId].spotlightImage);
+            setActiveSection(sectionId);
+        }
+    }
+};
+const logoLayer = document.getElementById('logo-layer');
+const renderScene = () => scene.render();
+window.msScene = scene; // to try presets from the console: msScene.use('name')
+
+/* --------------------------------------------------------- SWIPE / MOUSE DRAG --------------------------------------------------------- */
+const pinching = self => self.event.touches && self.event.touches.length > 1; // pinch-zoom, not a scroll
+
+Observer.create({
+    target: window,
+    type: 'touch,pointer',
+    debounce: false,
+    onPress: self => {
+        halt();
+        dragging = !pinching(self);
+        velocity = 0;
+        dragDistance = 0;
+        lastTime = performance.now();
+    },
+    onDrag: self => {
+        if (!dragging) return;
+        if (pinching(self)) { dragging = false; velocity = 0; return; }
+        const dy = self.deltaY;
+        const now = performance.now();
+        dragDistance += Math.abs(dy);
+        velocity = dy / (now - lastTime || 16) * 16.66;
+        lastTime = now;
+        pos.y += dy;
+        renderScene();
+    },
+    onRelease: () => {
+        if (!dragging) return;
+        dragging = false;
+        if (performance.now() - lastTime < 100) glide(velocity); // a finger that rested before lifting does not fling
     }
 });
 
-/* --------------------------------------------------------- MOMENTUM LOOP --------------------------------------------------------- */
-function animate() {
-    if (!dragging) {
-        if (Math.abs(velocity) > 0.01) {
-            y += velocity;
-            velocity *= friction;
-            positionSections();
-        }
+/* --------------------------------------------------------- WHEEL / TRACKPAD --------------------------------------------------------- */
+Observer.create({
+    target: window,
+    type: 'wheel',
+    debounce: false,
+    preventDefault: true,
+    onChangeY: self => {
+        halt();
+        pos.y -= self.deltaY;
+        renderScene();
+        glide(-self.deltaY);
     }
-    requestAnimationFrame(animate);
-}
-requestAnimationFrame(animate);
+});
 
-/* --------------------------------------------------------- EVENT HOOKS --------------------------------------------------------- */
-document.addEventListener("mousedown", startDrag);
-document.addEventListener("mousemove", moveDrag);
-document.addEventListener("mouseup", endDrag);
-document.addEventListener("mouseleave", endDrag);
-document.addEventListener("touchstart", startDrag, { passive:false });
-document.addEventListener("touchmove", moveDrag, { passive:false });
-document.addEventListener("touchend", endDrag);
-document.addEventListener("touchcancel", endDrag);
+/* --------------------------------------------------------- KEYBOARD NAVIGATION --------------------------------------------------------- */
+document.addEventListener("keydown", e => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    halt();
+
+    const direction = e.key === 'ArrowUp' ? 1 : -1;
+    gsap.to(pos, {
+        y: (Math.round(pos.y / vh) + direction) * vh,
+        duration: motion ? 0.4 : 0,
+        ease: 'power2.out',
+        onUpdate: renderScene,
+        // Focus the current panel after navigation
+        onComplete: () => sections[getCurrentSectionIndex()].querySelector('.panel-wrap').focus({ preventScroll: true })
+    });
+});
 
 <?php if ($isPreview): ?>
 /* Live preview inside the control screen (/control/, same site): it posts the CSS, the page shows it at once */
@@ -725,9 +733,7 @@ if (window.parent !== window) window.parent.postMessage({ type: 'ms-ready' }, lo
 <?php endif; ?>
 
 /* Initial paint */
-positionSections();
-
-
+renderScene();
 
 </script>
 
