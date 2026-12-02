@@ -227,7 +227,13 @@ function ms_look_sizes(array $in): array {
 }
 
 /** The CSS for the panels' look (variables index.php's CSS reads). The preview in index.php builds the same in JS: keep the two in step. */
+// The page's own phone layouts (index.php), restated when a Computer or Tablet "left" is moved - that rule has no media query, so it would reach phones too
+const MS_LEFT_RESET = [
+    'phone' => '.section{justify-content:center!important;padding-left:0!important}',
+    'landscape' => '.section{justify-content:flex-start!important;box-sizing:border-box;padding-left:6vw!important}',
+];
 function ms_look_css(array $l): string {
+    $wide_moved = $l['lefts']['desktop'] != ms_defaults()['look']['lefts']['desktop'] || $l['lefts']['tablet'] != ms_defaults()['look']['lefts']['tablet'];
     $css = ':root{--panel-radius:' . $l['radius'] . 'px;--panel-blur:' . $l['blur'] . 'px'
         . ';--panel-tint:' . ms_rgba($l['tint'][0], $l['tint'][1]) . ';--panel-border-a:' . round($l['border'] / 100, 2) . ';--panel-shine:' . round($l['shine'] / 100, 2)
         . ';--panel-glow-a:' . round($l['glow'] / 100, 2) . ';--panel-color:' . $l['color'] . '}';
@@ -236,6 +242,7 @@ function ms_look_css(array $l): string {
         $rule = ':root{--panel-w:clamp(250px,' . $w . 'vw,' . $max . 'px);--panel-title-size:' . $l['sizes'][$dev][0] . 'px;--panel-text-size:' . $l['sizes'][$dev][1] . 'px}';
         if ($dev === 'phone' && $l['widths']['phone'] != ms_defaults()['look']['widths']['phone']) $rule .= '.panel-wrap{width:var(--panel-w)!important}'; // the page's own phone rule is 90%
         if ($l['lefts'][$dev] != ms_defaults()['look']['lefts'][$dev]) $rule .= '.section{justify-content:flex-start!important;box-sizing:border-box;padding-left:' . $l['lefts'][$dev] . 'vw!important}'; // only when moved: the page's own rules stay as they were
+        elseif ($wide_moved && isset(MS_LEFT_RESET[$dev])) $rule .= MS_LEFT_RESET[$dev]; // a moved Computer / Tablet rule must not leak onto a phone: keep the page's own phone layout
         $css .= $media ? "@media $media{" . $rule . '}' : $rule;
     }
     return $css;

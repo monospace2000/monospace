@@ -452,12 +452,15 @@ $defs    = ms_defaults();
     function rgba(hex, a) { var h = (hex || '').replace('#', ''); if (!/^[0-9a-f]{6}$/i.test(h)) h = 'ffffff'; return 'rgba(' + parseInt(h.substr(0, 2), 16) + ', ' + parseInt(h.substr(2, 2), 16) + ', ' + parseInt(h.substr(4, 2), 16) + ', ' + Math.round(a) / 100 + ')'; }
     // The same CSS as ms_look_css() in lib.php - keep the two in step
     function lookCss() {
+        var LEFT_RESET = { phone: '.section{justify-content:center!important;padding-left:0!important}', landscape: '.section{justify-content:flex-start!important;box-sizing:border-box;padding-left:6vw!important}' };
+        var wideMoved = LOOK.lefts.desktop !== DEF.look.lefts.desktop || LOOK.lefts.tablet !== DEF.look.lefts.tablet;
         var l = LOOK, out = ':root{--panel-radius:' + l.radius + 'px;--panel-blur:' + l.blur + 'px;--panel-tint:' + rgba(l.tint[0], l.tint[1])
             + ';--panel-border-a:' + l.border / 100 + ';--panel-shine:' + l.shine / 100 + ';--panel-glow-a:' + l.glow / 100 + ';--panel-color:' + l.color + '}';
         Object.keys(MS.media).forEach(function (d) {
             var w = l.widths[d], rule = ':root{--panel-w:clamp(250px,' + w[0] + 'vw,' + w[1] + 'px);--panel-title-size:' + l.sizes[d][0] + 'px;--panel-text-size:' + l.sizes[d][1] + 'px}';
             if (d === 'phone' && String(w) !== String(DEF.look.widths.phone)) rule += '.panel-wrap{width:var(--panel-w)!important}';
             if (l.lefts[d] !== DEF.look.lefts[d]) rule += '.section{justify-content:flex-start!important;box-sizing:border-box;padding-left:' + l.lefts[d] + 'vw!important}';
+            else if (wideMoved && LEFT_RESET[d]) rule += LEFT_RESET[d]; // as MS_LEFT_RESET in lib.php: a moved Computer / Tablet rule must not reach phones
             out += MS.media[d] ? '@media ' + MS.media[d] + '{' + rule + '}' : rule;
         });
         return out;

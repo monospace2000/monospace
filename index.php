@@ -171,13 +171,13 @@ html:not(.js) #copyright { position: static; padding: 24px 0 32px; }
 }
 .panel-header {
     font-family: 'Oswald', sans-serif;
-    font-size: var(--panel-title-size);
+    font-size: calc(var(--panel-title-size) * var(--fit, 1)); /* --fit: set by script when a panel must shrink to clear the spotlight (phone) */
     font-weight: 500;
     margin: -16px 20px 0px 20px;
 }
 .panel-content {
     font-family: 'Roboto', sans-serif;
-    font-size: var(--panel-text-size);
+    font-size: calc(var(--panel-text-size) * var(--fit, 1));
     line-height: 1.4;
     font-weight: 300;
     margin: 10px 20px 20px;
@@ -625,10 +625,38 @@ function refit() {
     vh = step();
     pos.y = -place * vh;
     dragging = false;
+    fitPanels();
     renderScene();
     window.scrollTo(0, 0);
 }
 window.addEventListener("resize", refit);
+
+/* On a phone the spotlight stands above the panels. A long panel on a short screen (Safari's bars take 100-180 px) would cover the object,
+   so its type shrinks, step by step, until the panel's top clears the middle of the oval - never below FIT_MIN of the set size (then a
+   little overlap is better than tiny type). Panels that fit keep their size. The control screen's sizes stay the starting point. */
+const FIT_MIN = 0.78;        // smallest type, as a share of the set size
+const FIT_OVERLAP = 0.5;     // how much of the oval's height a panel may cover (0.5 = up to its middle)
+function fitPanels() {
+    const wraps = sections.map(s => s.querySelector('.panel-wrap'));
+    wraps.forEach(w => w.style.removeProperty('--fit'));
+    if (!(window.innerWidth <= 500) || shortLandscape()) return; // the phone layout only (spotlight above the panels)
+    const spot = document.querySelector('.spotlight').getBoundingClientRect();
+    if (!spot.height) return;
+    const ovalH = spot.height * 120 / 720; // the oval is the bottom 120 of the image's 720
+    const limit = spot.bottom - ovalH * FIT_OVERLAP;
+    sections.forEach((s, i) => {
+        const w = wraps[i];
+        if (w.classList.contains('is-clear')) return;
+        const top = () => w.getBoundingClientRect().top - s.getBoundingClientRect().top; // where its top is when the panel is in place
+        let fit = 1;
+        for (let k = 0; k < 6 && top() < limit - 0.5 && fit > FIT_MIN; k++) {
+            const h = w.getBoundingClientRect().height;
+            const want = Math.max(1, h - (limit - top())); // the height that would clear it
+            fit = Math.max(FIT_MIN, fit * Math.pow(want / h, 0.7)); // text height grows faster than the type (more lines), hence the power
+            w.style.setProperty('--fit', fit.toFixed(3));
+        }
+    });
+}
 window.addEventListener("orientationchange", () => { refit(); setTimeout(refit, 250); });
 
 // Reset when the page is restored from bfcache (iOS back navigation)
@@ -811,6 +839,8 @@ window.addEventListener('message', e => {
     for (const [id, css] of [['ms-spotlight', e.data.spot], ['ms-look', e.data.look]]) {
         if (typeof css === 'string') document.getElementById(id).textContent = css;
     }
+    fitPanels();
+    renderScene();
 });
 if (window.parent !== window) window.parent.postMessage({ type: 'ms-ready' }, location.origin);
 <?php endif; ?>
@@ -900,6 +930,8 @@ if (tiltBtn && motion && !PREVIEW && 'DeviceMotionEvent' in window && window.mat
 }
 
 /* Initial paint */
+fitPanels();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { fitPanels(); renderScene(); }); // the web fonts change the text's height
 renderScene();
 
 </script>
